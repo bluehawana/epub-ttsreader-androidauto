@@ -21,7 +21,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-BOT_TOKEN = "REDACTED_ROTATE_ME"
+BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN')
 
 def get_r2_client():
     """Get Cloudflare R2 client"""
