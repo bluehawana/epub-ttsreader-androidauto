@@ -1,127 +1,56 @@
-# EPUB to Audiobook Service
+# EPUB to audiobook for Android Auto
 
-A cloud-based service that converts EPUB files to audiobooks using Microsoft Azure TTS, designed for Android Auto integration.
+A personal project that turns EPUB e-books into audiobooks, so they can be listened to in the car instead of read. You send an EPUB to a Telegram bot; a Python backend splits it into chapters, converts them to MP3 with text-to-speech, stores them in Cloudflare R2, and an Android app streams them.
 
-## 🚀 Quick Deploy to Heroku
+## How it works
 
-1. **Prerequisites:**
-   ```bash
-   # Install Heroku CLI
-   brew tap heroku/brew && brew install heroku
-   
-   # Login to Heroku
-   heroku login
-   ```
-
-2. **Deploy:**
-   ```bash
-   ./deploy.sh
-   ```
-
-3. **Set your API keys:**
-   ```bash
-   # Azure Speech Services (get from Azure Portal)
-   heroku config:set AZURE_SPEECH_KEY=your_key_here --app epub-audiobook-service
-   heroku config:set AZURE_SPEECH_REGION=eastus --app epub-audiobook-service
-   
-   # Your Telegram Bot Token
-   heroku config:set TELEGRAM_BOT_TOKEN=your_token_here --app epub-audiobook-service
-   ```
-
-## 📱 Android Auto Integration
-
-The service provides REST API endpoints for Android Auto apps:
-
-- `GET /api/audiobooks/{user_id}` - Get user's audiobook library
-- `GET /api/stream/{book_id}?chapter=1` - Stream audiobook chapters
-- `POST /api/process-epub` - Convert new EPUB to audiobook
-
-## 🎵 TTS Features
-
-- **Primary:** Microsoft Azure Neural Voices (high quality)
-- **Fallback:** Edge TTS (free backup)
-- **Voices:** en-US-AriaNeural, en-US-JennyNeural, en-US-GuyNeural
-- **Cost Estimation:** 500K characters free/month, then $4/1M chars
-
-## 💾 Architecture
-
-```
-Telegram Bot → Heroku API → Azure TTS → R2 Storage → Android Auto
+```mermaid
+flowchart LR
+  TG[Telegram bot] -->|EPUB| API[Flask backend]
+  API --> TTS[Text to speech]
+  TTS --> R2[Cloudflare R2]
+  R2 --> APP[Android player app]
 ```
 
-- **Database:** PostgreSQL (audiobooks, chapters, users)
-- **Storage:** Cloudflare R2 (migrated from S3 for cost optimization)
-- **Processing:** Async EPUB → MP3 conversion
-- **Authentication:** QR code linking for Android Auto
+- **Telegram bot** (`carbookreader_bot.py`): receives EPUB files and sends them to the backend; `/start`, `/help` and `/status` commands.
+- **Backend** (`main.py`, Flask, run with Gunicorn): parses the EPUB with `ebooklib`, converts chapters to audio in a background job, uploads them to R2 and serves the library and audio. Main endpoints:
+  - `POST /api/process-epub`: convert a new EPUB
+  - `GET /api/job-status/<job_id>`: conversion progress
+  - `GET /api/audiobooks/<user_id>`: a user's library
+  - `GET /api/stream/<user_id>/<job_id>/<chapter_file>`: stream a chapter
+  - `GET /api/generate-auth-qr/<user_id>` and `GET /api/verify-auth-token/<token>`: link the app to a Telegram user with a QR code
+- **Text-to-speech**: Coqui XTTS-v2 when it is installed, otherwise Microsoft Edge TTS (`coqui_tts_service.py`, `edge_tts_service.py`). An Azure Speech client is in `azure_tts.py` but is not used by `main.py`.
+- **Android app** (`AudiobookPlayer/`, Kotlin): library list, player built on Media3 ExoPlayer with resume position, bookmarks and sleep timer, and QR-code login.
 
-## 🔧 Local Development
+## Tech stack
+
+Python 3, Flask, Gunicorn, python-telegram-bot, ebooklib, edge-tts, boto3 (Cloudflare R2), qrcode; Android app in Kotlin with Media3, Retrofit and Firebase.
+
+## Run the backend locally
 
 ```bash
-# Create virtual environment
 python3 -m venv venv
 source venv/bin/activate
-
-# Install dependencies
 pip install -r requirements.txt
-
-# Copy environment template
-cp .env.example .env
-# Edit .env with your API keys
-
-# Run locally
+cp .env.example .env   # fill in the values
 python3 main.py
-
-# OR use the provided startup script
-chmod +x start_epub_reader.sh
-./start_epub_reader.sh
 ```
 
-## 📖 EPUB Reader (PS4 Compatible)
+Environment variables: `TELEGRAM_BOT_TOKEN`, `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `PORT`. Optional: `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`.
 
-Access the web-based EPUB reader at: http://localhost:8000/reader
+The `Procfile` runs `gunicorn main:app` for Heroku; `deploy.sh` and `RAILWAY_DEPLOYMENT.md` describe Heroku and Railway deployment.
 
-Features:
-- Upload and read EPUB files directly in browser
-- PS4 controller support (D-pad navigation)
-- Chapter-by-chapter reading
-- Responsive design for TV screens
-
-## 🤖 Android App Testing
-
-### Firebase Integration
-The Android app now includes Firebase integration for enhanced analytics and testing:
-
-1. **Setup Firebase:**
-   - Added Google Services plugin to both root and app-level build.gradle
-   - Configured Firebase BoM (Bill of Materials) for dependency management
-   - Added `google-services.json` configuration file
-
-2. **Building APK for Testing:**
-   ```bash
-   cd AudiobookPlayer
-   ./gradlew assembleDebug  # Creates app-debug.apk for testing
-   ```
-
-3. **Testing on Physical Devices:**
-   - Successfully tested on OnePlus devices
-   - Firebase Test Lab integration available
-   - Supports Telegram ID authentication for audiobook synchronization
-
-### Device Compatibility
-- ✅ **PS4 Emulator** - Full functionality confirmed
-- ✅ **OnePlus Devices** - Successfully tested with Firebase
-- ✅ **Android Auto** - Primary target platform
-- 🔄 **Firebase Test Lab** - Available for automated testing
-
-## 📊 Monitoring
+## Build the Android app
 
 ```bash
-# View logs
-heroku logs --tail --app epub-audiobook-service
-
-# Check health
-curl https://epub-audiobook-service.herokuapp.com/health
-
-# Firebase Analytics
-# Available through Firebase Console for app usage tracking
+cd AudiobookPlayer
+./gradlew assembleDebug
 ```
+
+The build uses the Google Services plugin and needs your own `google-services.json` in `AudiobookPlayer/app/`. The backend URL is set in `AudiobookApiService.kt`.
+
+## Project status and limitations
+
+- Prototype, last updated in August 2025.
+- Android Auto browsing is not active yet: the app declares Android Auto support, but its media browser service is commented out in the manifest, so playback currently runs through the Android app's own player service.
+- The backend keeps job status and QR login tokens in memory; they are lost on restart.
